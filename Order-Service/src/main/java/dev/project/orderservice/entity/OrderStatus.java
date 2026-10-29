@@ -1,4 +1,7 @@
 package dev.project.orderservice.entity;
 
-public class OrderStatus {
+public enum OrderStatus {
+    PENDING,
+    CONFIRMED,
+    CANCELLED
 }

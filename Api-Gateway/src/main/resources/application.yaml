@@ -10,29 +10,27 @@ spring:
             - id: order-service
               uri: lb://order-service
               predicates:
-                -PATH=/api/v1/order/**
+                - Path=/api/v1/order/**, /api/v1/orders/**
 
             - id: product-service
               uri: lb://product-service
               predicates:
-                - Path=/api/v1/products/**
-                - Path=/api/v1/categories/**
+                - Path=/api/v1/products/**, /api/v1/categories/**
 
             - id: search-service
               uri: lb://search-service
               predicates:
-                -PATH=/api/v1/search/**
+                - Path=/api/v1/search/**
 
             - id: inventory-service
               uri: lb://inventory-service
               predicates:
-                -PATH=/api/v1/inventory/**
+                - Path=/api/v1/inventory/**
 
             - id: user-service
               uri: lb://user-service
               predicates:
-                -PATH=/api/v1/auth/**
-
+                - Path=/api/v1/auth/**
 
 server:
   port: 9090
@@ -41,3 +39,6 @@ eureka:
   client:
     service-url:
       defaultZone: http://localhost:8761/eureka/
+
+jwt:
+  secret: ${JWT_SECRET:V5qP9kL2xN8rJ4mT7wY3eH6aF1zC0dRsQ8uB5gNvLpX9cMk2tHy7fJe4iAoW6nZd}

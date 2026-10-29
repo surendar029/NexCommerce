@@ -1,66 +1,271 @@
-# E-Commerce Microservices
+# Distributed E-Commerce Microservices Platform
 
-## Description
+[![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://www.oracle.com/java/)
+[![Spring Boot 3](https://img.shields.io/badge/Spring%20Boot-3.x-brightgreen.svg)](https://spring.io/projects/spring-boot)
+[![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2025.x-blue.svg)](https://spring.io/projects/spring-cloud)
+[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-3.7-black.svg)](https://kafka.apache.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
+[![Elasticsearch](https://img.shields.io/badge/Elasticsearch-9.x-yellowgreen.svg)](https://www.elastic.co/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED.svg)](https://www.docker.com/)
 
-A **production-grade, event-driven E-Commerce microservices platform** built with **Java 21 and Spring Boot 3**, designed for scalability, resilience, and asynchronous communication across distributed services.
-The system separates core business capabilities into independent services for **user authentication, product catalog, inventory management, and product search**, with **Apache Kafka** enabling event-driven communication between services. **Redis** provides low-latency caching, while **Elasticsearch** powers fast full-text product discovery and filtering.
+A **production-grade, event-driven E-Commerce backend** architected with **Java 21, Spring Boot 3, and Spring Cloud**. 
 
-The architecture incorporates modern distributed-system patterns including **database-per-service, Saga-based transaction workflows, Transactional Outbox, Cache-Aside, Circuit Breaker, and distributed tracing**, making the project a practical implementation of scalable backend and microservices architecture.
+Designed using modern distributed-system patterns including **Database-per-Service, Saga-based distributed transaction orchestration, Event-Driven Architecture with Apache Kafka, Edge Security with Spring Cloud Gateway WebFlux, and full-text search indexing via Elasticsearch**.
 
 ---
 
-## Key Features
+## 🏛️ System Architecture
 
-- **Kafka-Based Event Bus**: Decoupled services communicate through well-defined event topics
-- **Redis Integration**: Fast shopping cart, session, and product catalog caching
-- **Elasticsearch Index**: Lightning-fast product discovery with fuzzy matching
-- **JWT-Based Security**: Stateless authentication with access/refresh token rotation
-- **Horizontal Scaling**: Stateless services can scale independently
-- **Circuit Breakers**: Prevent cascading failures with Resilience4j
- ---
- ## Tech Stack
+```mermaid
+flowchart TD
+    Client([Client / Web / Mobile]) -->|HTTP Port 9090| Gateway[Api-Gateway :9090\nSpring Cloud WebFlux + JWT]
+    Gateway -.-> Eureka[(Discovery-Service :8761\nNetflix Eureka)]
 
-* **Backend**: Java 21, Spring Boot 3, Spring Security, Spring Data JPA
-* **Microservices & Messaging**: Spring Cloud, Apache Kafka
-* **Database & Cache**: PostgreSQL, Redis, Elasticsearch
-* **Resilience & Observability**: Resilience4j, Zipkin, Micrometer
-* **DevOps & Tools**: Docker, Docker Compose, Maven, Postman
+    subgraph Core Microservices
+        Gateway -->|/api/v1/auth/**| UserService[User-Service :8081\nSpring Security + JJWT]
+        Gateway -->|/api/v1/products/**| ProductService[Product-Service :8082\nCatalog & Categories]
+        Gateway -->|/api/v1/inventory/**| InventoryService[Inventory-Service :8083\n2-Phase Stock Reservation]
+        Gateway -->|/api/v1/search/**| SearchService[Search-Service :8084\nFuzzy Product Search]
+        Gateway -->|/api/v1/orders/**| OrderService[Order-Service :8086\nSaga Orchestrator]
+    end
+
+    subgraph Databases [Database-per-Service (PostgreSQL 16)]
+        UserService --> DB1[(user_db)]
+        ProductService --> DB2[(product_db)]
+        InventoryService --> DB3[(inventory_db)]
+        OrderService --> DB4[(order_db)]
+    end
+
+    subgraph Event Broker [Apache Kafka 3.7]
+        ProductService -.->|Topic: product-events| KafkaBroker[Kafka Broker :9092]
+        KafkaBroker -->|Auto-Init Stock| InventoryService
+        KafkaBroker -->|Sync Index| SearchService
+        OrderService -.->|Topic: order-events| KafkaBroker
+    end
+
+    subgraph Storage & Observability
+        SearchService --> ES[(Elasticsearch 9.x :9200)]
+        AllServices[Microservices] -.-> Zipkin[Zipkin Tracing :9411]
+    end
+
+    OrderService -->|OpenFeign: Price Snapshot| ProductService
+    OrderService -->|OpenFeign: Reserve / Confirm / Release| InventoryService
+```
+
 ---
-## Category 
-- Microservices & Distributed Systems
+
+## 📦 Microservices Ecosystem
+
+| Service | Port | Database / Storage | Key Tech Stack | Responsibilities |
+| :--- | :---: | :--- | :--- | :--- |
+| **Discovery-Service** | `8761` | In-Memory | Netflix Eureka Server | Service registry and dynamic instance discovery. |
+| **Api-Gateway** | `9090` | None | Spring Cloud Gateway (WebFlux), JJWT | Single entry point, reactive routing, edge JWT validation, identity header propagation (`X-User-Name`, `X-User-Roles`). |
+| **User-Service** | `8081` | PostgreSQL (`user_db`) | Spring Security, JJWT (0.12.5), BCrypt | User registration, authentication, RBAC, stateless JWT issuing. |
+| **Product-Service** | `8082` | PostgreSQL (`product_db`) | Spring Data JPA, Kafka Producer | Product & Category catalog management; publishes `product-events` (`CREATED`, `UPDATED`, `DELETED`). |
+| **Inventory-Service** | `8083` | PostgreSQL (`inventory_db`) | Spring Data JPA, Kafka Consumer | Listens to `product-events` to auto-initialize inventory; provides 2-phase `/reserve`, `/confirm`, and `/release` stock operations. |
+| **Search-Service** | `8084` | Elasticsearch (`:9200`) | Spring Data Elasticsearch, Kafka Consumer | Listens to `product-events` for real-time search indexing; provides fuzzy matching and faceted filtering. |
+| **Order-Service** | `8086` | PostgreSQL (`order_db`) | Spring Data JPA, OpenFeign, Kafka Producer | Orchestrates distributed checkout Saga; validates product prices, reserves inventory, confirms orders, and emits `order-events`. |
+
 ---
-### 💾 Distributed Caching
-- **Redis Integration**: Fast shopping cart, session, and product catalog caching
-- **Cache-Aside Pattern**: Automatic cache invalidation on updates
-- **TTL-Based Expiration**: Configurable cache lifetime management
 
-### 🔍 Full-Text Product Search
-- **Elasticsearch Index**: Lightning-fast product discovery with fuzzy matching
-- **Multi-Field Search**: Search across product name, description, category, and tags
-- **Aggregations & Facets**: Price ranges, category filtering, brand filtering
-- **Real-Time Indexing**: Automatic sync from Kafka events
+## ⚡ Key Distributed Patterns Implemented
 
-### 🔐 Authentication & Authorization
-- **JWT-Based Security**: Stateless authentication with access/refresh token rotation
-- **API Gateway Authentication**: Centralized JWT validation and header forwarding
-- **Role-Based Access Control (RBAC)**: Authorization at gateway and service levels
+### 1. Saga Orchestration with Compensating Transactions (Order Checkout)
+When an order is placed, `Order-Service` coordinates distributed operations without two-phase locks:
+1. **Product Validation**: Fetches real-time price and detail snapshots from `Product-Service`.
+2. **Stock Reservation**: Holds inventory via `POST /api/v1/inventory/reserve`.
+3. **Compensating Rollback**: If stock is insufficient or order persistence fails, `Order-Service` calls `POST /api/v1/inventory/release` to revert reserved stock back to available quantity.
+4. **Stock Confirmation**: Once the order is persisted as `CONFIRMED`, calls `POST /api/v1/inventory/confirm` to finalize stock deduction.
+5. **Domain Event**: Publishes `ORDER_CONFIRMED` to the `order-events` Kafka topic.
 
-### 📊 Saga Orchestration for Distributed Transactions
-- **Order Checkout Flow**: Order → Inventory Reservation → Payment Processing → Confirmation
-- **Compensating Transactions**: Automatic rollback on failures
-- **Event Sourcing Ready**: Complete audit trail of all state changes
+```mermaid
+sequenceDiagram
+    autonumber
+    Client->>Order-Service: POST /api/v1/orders
+    Order-Service->>Product-Service: GET /api/v1/products/{id} (Snapshot Price)
+    Order-Service->>Inventory-Service: POST /api/v1/inventory/reserve
+    alt Stock Insufficient / Error
+        Inventory-Service-->>Order-Service: 400 Insufficient Stock
+        Order-Service->>Inventory-Service: Compensating Action: /release
+        Order-Service-->>Client: 400 Bad Request ("Stock reservation failed")
+    else Reservation Succeeded
+        Order-Service->>Order-Service: Save OrderEntity (Status: CONFIRMED)
+        Order-Service->>Inventory-Service: POST /api/v1/inventory/confirm
+        Order-Service->>Kafka: Publish ORDER_CONFIRMED to order-events
+        Order-Service-->>Client: 201 Created (Order Summary)
+    end
+```
 
-### 📈 Scalability & Resilience
-- **Retry Policies**: Automatic exponential backoff for transient failures
-- **Load Balancing**: Kafka partitioning for parallel processing
-- **Health Checks**: Liveness and readiness probes for orchestration
+### 2. Event-Driven Architecture (Dual Kafka Streams)
+- **`product-events` Topic**: Decouples `Product-Service`. When a product is created or updated, both `Inventory-Service` (to provision stock) and `Search-Service` (to update Elasticsearch) consume the event independently.
+- **`order-events` Topic**: Publishes `ORDER_CREATED`, `ORDER_CONFIRMED`, and `ORDER_CANCELLED` for downstream notification and analytics services.
 
-### 🐳 Container-Ready Deployment
-- **Docker Images**: Pre-configured for all services
-- **Docker Compose**: Single-command local environment setup
-- **Multi-Database Setup**: Auto-initialization of service-specific databases
-- **Environment Configuration**: 12-factor app principles
+### 3. Edge Authentication & Identity Propagation
+- `Api-Gateway` runs a custom reactive `GlobalFilter` (`AuthenticationFilter`).
+- Public endpoints (`/api/v1/auth/**`, public `GET` catalog queries) bypass validation.
+- Secured endpoints (Order checkout, admin updates) validate JWT signatures and expirations.
+- Claims are extracted and injected into downstream request headers (`X-User-Name`, `X-User-Roles`), ensuring backend services remain stateless and unaware of raw auth logic.
 
-### 📡 Distributed Tracing
-- **Zipkin Integration**: End-to-end request tracing across services
-- **Micrometer Instrumentation**: Automatic metric collection and reporting
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+- **Java 21 (JDK)**
+- **Maven 3.9+**
+- **Docker & Docker Compose**
+
+### 1. Start Infrastructure via Docker Compose
+Run the pre-configured multi-database PostgreSQL, Kafka, Elasticsearch, Redis, and Zipkin cluster:
+
+```bash
+# Recreate volumes to auto-run init-dbs.sql (creates user_db, product_db, inventory_db, order_db)
+docker compose down -v
+docker compose up -d
+```
+
+#### Infrastructure Dashboards:
+- **Kafka UI**: [http://localhost:8085](http://localhost:8085)
+- **Zipkin Distributed Tracing**: [http://localhost:9411](http://localhost:9411)
+- **Elasticsearch API**: [http://localhost:9200](http://localhost:9200)
+- **Kibana**: [http://localhost:5601](http://localhost:5601)
+
+### 2. Start Microservices (Startup Order)
+Start each service using its Maven wrapper:
+
+```bash
+# 1. Service Discovery (Eureka Server)
+cd Discovery-Service && ./mvnw spring-boot:run
+
+# 2. API Gateway
+cd Api-Gateway && ./mvnw spring-boot:run
+
+# 3. Domain Services (can be started in any order)
+cd User-Service && ./mvnw spring-boot:run
+cd Product-Service && ./mvnw spring-boot:run
+cd Inventory-Service && ./mvnw spring-boot:run
+cd Search-Service && ./mvnw spring-boot:run
+cd Order-Service && ./mvnw spring-boot:run
+```
+
+Eureka Dashboard will be available at [http://localhost:8761](http://localhost:8761) showing all instances registered.
+
+---
+
+## 📬 End-to-End API Walkthrough
+
+All requests should be routed through the **API Gateway** on port `9090`.
+
+### 1. Register a User
+```bash
+curl -X POST http://localhost:9090/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "john_doe",
+    "email": "john@example.com",
+    "password": "SecurePassword123!"
+  }'
+```
+
+### 2. Login & Obtain JWT Token
+```bash
+curl -X POST http://localhost:9090/api/v1/auth/authenticate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "john_doe",
+    "password": "SecurePassword123!"
+  }'
+```
+*Save the returned `token` for subsequent protected requests.*
+
+### 3. Create a Category & Product
+```bash
+# Create Category
+curl -X POST http://localhost:9090/api/v1/categories \
+  -H "Content-Type: application/json" \
+  -d '{"name": "Electronics"}'
+
+# Create Product (Kafka auto-initializes stock in Inventory & indexes in Elasticsearch)
+curl -X POST http://localhost:9090/api/v1/products \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Sony WH-1000XM5 Headphones",
+    "description": "Industry-leading wireless noise cancellation headphones",
+    "price": 399.99,
+    "stockQuantity": 50,
+    "categoryId": 1
+  }'
+```
+
+### 4. Search Products (Fuzzy Matching via Elasticsearch)
+```bash
+curl "http://localhost:9090/api/v1/search?name=sony&minPrice=100&maxPrice=500"
+```
+
+### 5. Place an Order (Saga Checkout)
+```bash
+curl -X POST http://localhost:9090/api/v1/orders \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_JWT_TOKEN>" \
+  -d '{
+    "userId": 1,
+    "shippingAddress": "742 Evergreen Terrace, Springfield",
+    "items": [
+      {
+        "productId": 1,
+        "quantity": 2
+      }
+    ]
+  }'
+```
+
+**Response (`201 Created`):**
+```json
+{
+  "orderId": 1,
+  "userId": 1,
+  "status": "CONFIRMED",
+  "totalAmount": 799.98,
+  "shippingAddress": "742 Evergreen Terrace, Springfield",
+  "items": [
+    {
+      "id": 1,
+      "productId": 1,
+      "productName": "Sony WH-1000XM5 Headphones",
+      "price": 399.99,
+      "quantity": 2,
+      "subtotal": 799.98
+    }
+  ],
+  "createdAt": "2026-10-29T23:00:00"
+}
+```
+
+### 6. Verify Stock Deduction in Inventory
+```bash
+curl http://localhost:9090/api/v1/inventory/1
+# availableQuantity will now show 48 (50 - 2)
+```
+
+### 7. Cancel Order (Triggers Event & Rollback)
+```bash
+curl -X PUT http://localhost:9090/api/v1/orders/1/cancel \
+  -H "Authorization: Bearer <YOUR_JWT_TOKEN>"
+```
+
+---
+
+## 🛡️ Database-per-Service Isolation
+
+PostgreSQL is partitioned into four distinct databases initialized automatically via [init-dbs.sql](init-dbs.sql):
+- `user_db`: Users, roles, permissions.
+- `product_db`: Products, categories.
+- `inventory_db`: Product stock quantities, reserved allocations.
+- `order_db`: Master orders, snapshot line items, order audit statuses.
+
+---
+
+## 📈 Observability & Tracing
+
+- **Micrometer Tracing + Zipkin**: Tracks cross-service HTTP requests (Gateway $\rightarrow$ Order-Service $\rightarrow$ Inventory-Service) with distributed trace IDs.
+- **Kafka-UI**: Inspect message payloads and partition offsets for both `product-events` and `order-events` topics in real time at [http://localhost:8085](http://localhost:8085).

@@ -18,34 +18,34 @@ Designed using modern distributed-system patterns including **Database-per-Servi
 
 ```mermaid
 flowchart TD
-    Client([Client / Web / Mobile]) -->|HTTP Port 9090| Gateway[Api-Gateway :9090\nSpring Cloud WebFlux + JWT]
-    Gateway -.-> Eureka[(Discovery-Service :8761\nNetflix Eureka)]
+    Client([Client / Web / Mobile]) -->|HTTP Port 9090| Gateway["Api-Gateway (:9090)<br/>Spring Cloud WebFlux + JWT"]
+    Gateway -.-> Eureka[("Discovery-Service (:8761)<br/>Netflix Eureka")]
 
-    subgraph Core Microservices
-        Gateway -->|/api/v1/auth/**| UserService[User-Service :8081\nSpring Security + JJWT]
-        Gateway -->|/api/v1/products/**| ProductService[Product-Service :8082\nCatalog & Categories]
-        Gateway -->|/api/v1/inventory/**| InventoryService[Inventory-Service :8083\n2-Phase Stock Reservation]
-        Gateway -->|/api/v1/search/**| SearchService[Search-Service :8084\nFuzzy Product Search]
-        Gateway -->|/api/v1/orders/**| OrderService[Order-Service :8086\nSaga Orchestrator]
+    subgraph CoreServices ["Core Microservices"]
+        Gateway -->|/api/v1/auth/**| UserService["User-Service (:8081)<br/>Spring Security + JJWT"]
+        Gateway -->|/api/v1/products/**| ProductService["Product-Service (:8082)<br/>Catalog & Categories"]
+        Gateway -->|/api/v1/inventory/**| InventoryService["Inventory-Service (:8083)<br/>2-Phase Stock Reservation"]
+        Gateway -->|/api/v1/search/**| SearchService["Search-Service (:8084)<br/>Fuzzy Product Search"]
+        Gateway -->|/api/v1/orders/**| OrderService["Order-Service (:8086)<br/>Saga Orchestrator"]
     end
 
-    subgraph Databases [Database-per-Service (PostgreSQL 16)]
+    subgraph Databases ["Database-per-Service (PostgreSQL 16)"]
         UserService --> DB1[(user_db)]
         ProductService --> DB2[(product_db)]
         InventoryService --> DB3[(inventory_db)]
         OrderService --> DB4[(order_db)]
     end
 
-    subgraph Event Broker [Apache Kafka 3.7]
-        ProductService -.->|Topic: product-events| KafkaBroker[Kafka Broker :9092]
+    subgraph EventBroker ["Event Broker (Apache Kafka 3.7)"]
+        ProductService -.->|Topic: product-events| KafkaBroker["Kafka Broker (:9092)"]
         KafkaBroker -->|Auto-Init Stock| InventoryService
         KafkaBroker -->|Sync Index| SearchService
         OrderService -.->|Topic: order-events| KafkaBroker
     end
 
-    subgraph Storage & Observability
-        SearchService --> ES[(Elasticsearch 9.x :9200)]
-        AllServices[Microservices] -.-> Zipkin[Zipkin Tracing :9411]
+    subgraph Observability ["Storage & Observability"]
+        SearchService --> ES[("Elasticsearch 9.x (:9200)")]
+        AllServices["Microservices"] -.-> Zipkin["Zipkin Tracing (:9411)"]
     end
 
     OrderService -->|OpenFeign: Price Snapshot| ProductService
@@ -61,10 +61,10 @@ flowchart TD
 | **Discovery-Service** | `8761` | In-Memory | Netflix Eureka Server | Service registry and dynamic instance discovery. |
 | **Api-Gateway** | `9090` | None | Spring Cloud Gateway (WebFlux), JJWT | Single entry point, reactive routing, edge JWT validation, identity header propagation (`X-User-Name`, `X-User-Roles`). |
 | **User-Service** | `8081` | PostgreSQL (`user_db`) | Spring Security, JJWT (0.12.5), BCrypt | User registration, authentication, RBAC, stateless JWT issuing. |
-| **Product-Service** | `8082` | PostgreSQL (`product_db`) | Spring Data JPA, Kafka Producer | Product & Category catalog management; publishes `product-events` (`CREATED`, `UPDATED`, `DELETED`). |
+| **Product-Service** | `8082` | PostgreSQL (`product_db`) | Spring Data JPA, Kafka Producer, Redis | Product & Category catalog management; publishes `product-events` (`CREATED`, `UPDATED`, `DELETED`); Redis Cache-Aside pattern. |
 | **Inventory-Service** | `8083` | PostgreSQL (`inventory_db`) | Spring Data JPA, Kafka Consumer | Listens to `product-events` to auto-initialize inventory; provides 2-phase `/reserve`, `/confirm`, and `/release` stock operations. |
 | **Search-Service** | `8084` | Elasticsearch (`:9200`) | Spring Data Elasticsearch, Kafka Consumer | Listens to `product-events` for real-time search indexing; provides fuzzy matching and faceted filtering. |
-| **Order-Service** | `8086` | PostgreSQL (`order_db`) | Spring Data JPA, OpenFeign, Kafka Producer | Orchestrates distributed checkout Saga; validates product prices, reserves inventory, confirms orders, and emits `order-events`. |
+| **Order-Service** | `8086` | PostgreSQL (`order_db`) | Spring Data JPA, OpenFeign, Kafka Producer, Redis | Orchestrates distributed checkout Saga; validates product prices, reserves inventory, confirms orders, enforces Redis idempotency, and emits `order-events`. |
 
 ---
 
@@ -81,18 +81,24 @@ When an order is placed, `Order-Service` coordinates distributed operations with
 ```mermaid
 sequenceDiagram
     autonumber
-    Client->>Order-Service: POST /api/v1/orders
-    Order-Service->>Product-Service: GET /api/v1/products/{id} (Snapshot Price)
-    Order-Service->>Inventory-Service: POST /api/v1/inventory/reserve
+    actor Client
+    participant OS as Order-Service
+    participant PS as Product-Service
+    participant IS as Inventory-Service
+    participant K as Kafka Broker
+
+    Client->>OS: POST /api/v1/orders
+    OS->>PS: GET /api/v1/products/{id} (Snapshot Price)
+    OS->>IS: POST /api/v1/inventory/reserve
     alt Stock Insufficient / Error
-        Inventory-Service-->>Order-Service: 400 Insufficient Stock
-        Order-Service->>Inventory-Service: Compensating Action: /release
-        Order-Service-->>Client: 400 Bad Request ("Stock reservation failed")
+        IS-->>OS: 400 Insufficient Stock
+        OS->>IS: Compensating Action: /release
+        OS-->>Client: 400 Bad Request ("Stock reservation failed")
     else Reservation Succeeded
-        Order-Service->>Order-Service: Save OrderEntity (Status: CONFIRMED)
-        Order-Service->>Inventory-Service: POST /api/v1/inventory/confirm
-        Order-Service->>Kafka: Publish ORDER_CONFIRMED to order-events
-        Order-Service-->>Client: 201 Created (Order Summary)
+        OS->>OS: Save OrderEntity (Status: CONFIRMED)
+        OS->>IS: POST /api/v1/inventory/confirm
+        OS->>K: Publish ORDER_CONFIRMED to order-events
+        OS-->>Client: 201 Created (Order Summary)
     end
 ```
 
@@ -100,7 +106,11 @@ sequenceDiagram
 - **`product-events` Topic**: Decouples `Product-Service`. When a product is created or updated, both `Inventory-Service` (to provision stock) and `Search-Service` (to update Elasticsearch) consume the event independently.
 - **`order-events` Topic**: Publishes `ORDER_CREATED`, `ORDER_CONFIRMED`, and `ORDER_CANCELLED` for downstream notification and analytics services.
 
-### 3. Edge Authentication & Identity Propagation
+### 3. Distributed Caching & Idempotency (Redis)
+- **Cache-Aside Pattern in Product-Service**: Hot product lookups (`/api/v1/products/{id}`) and catalog lists are cached in Redis with a 10-minute TTL. Automatic cache eviction occurs on product updates or deletions.
+- **Distributed Concurrency Lock in Order-Service**: Uses Redis `SETNX` on `Idempotency-Key` headers to reject duplicate order submissions and prevent double billing.
+
+### 4. Edge Authentication & Identity Propagation
 - `Api-Gateway` runs a custom reactive `GlobalFilter` (`AuthenticationFilter`).
 - Public endpoints (`/api/v1/auth/**`, public `GET` catalog queries) bypass validation.
 - Secured endpoints (Order checkout, admin updates) validate JWT signatures and expirations.
@@ -202,11 +212,12 @@ curl -X POST http://localhost:9090/api/v1/products \
 curl "http://localhost:9090/api/v1/search?name=sony&minPrice=100&maxPrice=500"
 ```
 
-### 5. Place an Order (Saga Checkout)
+### 5. Place an Order (Saga Checkout with Redis Idempotency)
 ```bash
 curl -X POST http://localhost:9090/api/v1/orders \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <YOUR_JWT_TOKEN>" \
+  -H "Idempotency-Key: checkout-req-001" \
   -d '{
     "userId": 1,
     "shippingAddress": "742 Evergreen Terrace, Springfield",
